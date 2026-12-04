@@ -1,0 +1,7 @@
+# Siphon schema file. One model per block; table after ->.
+model Account -> accounts
+  id         increments
+  email      text unique
+  name       text
+  active     bool default true
+  created_at timestamp default now

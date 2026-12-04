@@ -1,0 +1,4 @@
+nimcache/
+*.db
+*.db-shm
+*.db-wal
