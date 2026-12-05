@@ -1,6 +1,6 @@
 # siphon
 
-SQL tipado para **Nimony 0.6.4**. Una sola fuente de verdad para el schema,
+SQL tipado para **Nimony 0.6.5**. Una sola fuente de verdad para el schema,
 queries como valores, migraciones y seeders como datos.
 
 Siphon es una hoja: no conoce `stratus` ni `vessel`, y no sabe nada de HTTP.

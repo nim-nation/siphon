@@ -7,7 +7,7 @@
   db.query(users).where(users.id == id).findOne(User, db)
   db.query(users).orderBy(users.id).findAll(User, db)
   ```
-- Nimony 0.6.4 does not support generic UFCS with brackets. Use
+- Nimony 0.6.5 does not support generic UFCS with brackets. Use
   `findOne(User, db)` / `findAll(User, db)`, not
   `findOne[User](db)`.
 - Expected errors are `Result`; no exceptions for control flow.
