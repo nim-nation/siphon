@@ -11,6 +11,14 @@ schema users:
   active bool default true
   bio text nullable
 
+schema memberships:
+  model Membership
+  id increments
+  user_id bigint
+  role_id bigint
+  scope text default ""
+  unique(user_id, role_id, scope)
+
 var checks = 0
 proc check(cond: bool; what: string) =
   inc checks
@@ -25,6 +33,10 @@ of Ok(db):
   case db.execAll(createStatements(users.meta))
   of Ok(_): discard
   of Err(e): raiseAssert("ddl failed: " & $e)
+
+  case db.execAll(createStatements(memberships.meta))
+  of Ok(_): discard
+  of Err(e): raiseAssert("membership ddl failed: " & $e)
 
   let id = db.insert(users, NewUser(email: "a@b", name: "Ada"))
   case id
@@ -87,6 +99,21 @@ of Ok(db):
     check(pool.forLane(3).dialect == sqliteDialect, "lane fallback")
     pool.close()
   of Err(e): raiseAssert("pool: " & $e)
+
+  case db.insert(memberships, NewMembership(userId: 1, roleId: 1))
+  of Ok(_): discard
+  of Err(e): raiseAssert("membership insert: " & $e)
+
+  let dupMember = db.insert(memberships, NewMembership(userId: 1, roleId: 1))
+  case dupMember
+  of Ok(_): check(false, "composite unique must fail")
+  of Err(e): check(e.kind == deUnique, "composite unique mapped")
+
+  let otherScope = db.insert(memberships,
+    NewMembership(userId: 1, roleId: 1, scope: some("org:1")))
+  case otherScope
+  of Ok(_): check(true, "scope differentiates")
+  of Err(e): raiseAssert("scoped insert: " & $e)
 
   db.close()
 echo "ok: " & $checks & " checks"

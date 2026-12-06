@@ -65,4 +65,46 @@ check(pg[0].sql.contains("\"id\" BIGSERIAL PRIMARY KEY"), "pg id")
 check(pg[0].sql.contains("\"active\" BOOLEAN NOT NULL DEFAULT TRUE"), "pg bool")
 check(pg[0].sql.contains("\"created_at\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP"), "pg now")
 
+schema user_roles:
+  model UserRole
+  id increments
+  user_id bigint references users.id ondelete cascade
+  role_id bigint references users.id ondelete cascade
+  scope text default ""
+  unique(user_id, role_id, scope)
+
+check(user_roles.meta.uniques.len == 1, "composite unique recorded")
+check(user_roles.meta.uniques[0].cols == @["user_id", "role_id", "scope"],
+      "composite unique columns")
+let urDdl = createStatements(user_roles.meta, sqliteDialect)
+check(urDdl.len == 2, "table plus unique index")
+check(urDdl[1].sql == "CREATE UNIQUE INDEX IF NOT EXISTS " &
+      "\"uq_user_roles_user_id_role_id_scope\" ON \"user_roles\" " &
+      "(\"user_id\", \"role_id\", \"scope\")", "composite unique ddl")
+let urPg = createStatements(user_roles.meta, postgresDialect)
+check(urPg[1].sql == urDdl[1].sql, "same index on postgres")
+
+schema named_unique:
+  model NamedUnique
+  id increments
+  a text
+  b text
+  unique(a, b)
+
+let namedDdl = createStatements(named_unique.meta, sqliteDialect)
+check(namedDdl[1].sql.contains("\"uq_named_unique_a_b\""), "auto index name")
+
+schema long_unique:
+  model LongUnique
+  id increments
+  extremely_long_column_name_for_tenant_alpha text
+  extremely_long_column_name_for_tenant_beta text
+  unique(extremely_long_column_name_for_tenant_alpha,
+         extremely_long_column_name_for_tenant_beta)
+
+let longName = uniqueIndexName(long_unique.meta, long_unique.meta.uniques[0])
+check(longName.len <= 60, "long index name truncated")
+check(createStatements(long_unique.meta, sqliteDialect)[1].sql.contains(
+      quoteIdent(longName)), "long index name used")
+
 echo "ok: " & $checks & " checks"

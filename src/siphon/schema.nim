@@ -33,9 +33,14 @@ type
     defaultSql*: string
     refTable*, refColumn*, onDelete*: string
 
+  UniqueGroup* = object
+    name*: string
+    cols*: seq[string]
+
   Table* = ref object
     name*: string
     cols*: seq[Column]
+    uniques*: seq[UniqueGroup]
 
   Col*[T] = object
     meta*: Table
@@ -139,6 +144,31 @@ proc columnIndex*(t: Table; name: string): int =
     inc i
   result = -1
 
+proc addUnique*(t: Table; cols: seq[string]; name = ""): Table =
+  ## Declare a composite unique constraint as a separate unique index.
+  ## The macro validates the columns and the duplicate groups; this builder
+  ## is the runtime representation the DDL renderer reads.
+  t.uniques.add UniqueGroup(name: name, cols: cols)
+  result = t
+
+proc uniqueIndexName*(t: Table; g: UniqueGroup): string =
+  ## Deterministic name for a composite unique index. Postgres truncates
+  ## identifiers at 63 bytes, so an auto-generated name is shortened with a
+  ## stable suffix instead of colliding after truncation.
+  if g.name.len > 0:
+    return g.name
+  var s = "uq_" & t.name
+  var i = 0
+  while i < g.cols.len:
+    s.add "_" & g.cols[i]
+    inc i
+  if s.len > 60:
+    var h: uint32 = 2166136261'u32
+    for ch in s:
+      h = (h xor uint32(ord(ch))) * 16777619'u32
+    s = s[0 ..< 51] & "_" & toHex(int64(h), 8).toLowerAscii
+  result = s
+
 # ---------------------------------------------------------------- the macro --
 
 macro schemaImpl*(a: untyped; b: untyped): untyped =
@@ -155,9 +185,13 @@ macro schemaImpl*(a: untyped; b: untyped): untyped =
       hasDefault, defaultNow: bool
       defaultVal: string
       refTable, refCol, onDelete: string
+    UniqueGroupSpec = object
+      name: string
+      cols: seq[string]
     TableSpec = object
       model, table: string
       cols: seq[ColSpec]
+      uniques: seq[UniqueGroupSpec]
 
   proc err(msg: string): NimNode =
     newTree(nnkError, [newEmptyNode(), newStrLitNode("siphon: " & msg)])
@@ -278,10 +312,20 @@ macro schemaImpl*(a: untyped; b: untyped): untyped =
     of nnkCommand, nnkCall, nnkPar:
       result = ""
       var i = 0
-      while i < n.len:
-        if i > 0: result.add " "
-        result.add atom(n[i])
-        inc i
+      if n.len > 0 and n[0].kind in {nnkIdent, nnkSym} and
+         n[0].strVal == "unique" and n.kind != nnkPar:
+        result = "unique("
+        i = 1
+        while i < n.len:
+          if i > 1: result.add ", "
+          result.add atom(n[i])
+          inc i
+        result.add ")"
+      else:
+        while i < n.len:
+          if i > 0: result.add " "
+          result.add atom(n[i])
+          inc i
     else:
       result = ""
 
@@ -424,6 +468,25 @@ macro schemaImpl*(a: untyped; b: untyped): untyped =
       else:
         if current < 0:
           addError(errs, "column outside a model: " & line)
+        elif startsWith(line, "unique("):
+          if line[line.len - 1] != ')':
+            addError(errs, "unique(...) needs a closing parenthesis: " & line)
+          else:
+            let inner = trim(line[7 ..< line.len - 1])
+            var g = UniqueGroupSpec()
+            var start = 0
+            var k = 0
+            while k <= inner.len:
+              if k == inner.len or inner[k] == ',':
+                let part = trim(inner[start ..< k])
+                if part.len > 0:
+                  g.cols.add part
+                start = k + 1
+              inc k
+            if g.cols.len == 0:
+              addError(errs, "unique(...) needs at least one column")
+            else:
+              specs[current].uniques.add g
         else:
           let c = parseCol(line, errs)
           specs[current].cols.add c
@@ -481,6 +544,37 @@ macro schemaImpl*(a: untyped; b: untyped): untyped =
     let tableType = pascal(s.table) & "Table"
     let newName = "New" & s.model
     result = ""
+
+    # Composite unique groups: every column must exist, appear once, and the
+    # same group must not be declared twice.
+    var gi = 0
+    while gi < s.uniques.len:
+      let g = s.uniques[gi]
+      var seen: seq[string] = @[]
+      for cname in g.cols:
+        if not isIdent(cname):
+          addError(errs, "invalid unique column: " & cname)
+          continue
+        var found = false
+        for c in s.cols:
+          if c.name == cname: found = true
+        if not found:
+          addError(errs, "unique references unknown column " & cname &
+                   " on " & s.table)
+        var dup = false
+        for prev in seen:
+          if prev == cname: dup = true
+        if dup:
+          addError(errs, "duplicate column " & cname & " in unique on " & s.table)
+        seen.add cname
+      if g.cols.len == 0:
+        addError(errs, "unique() needs columns on " & s.table)
+      var prev = 0
+      while prev < gi:
+        if s.uniques[prev].cols == g.cols:
+          addError(errs, "duplicate unique group on " & s.table)
+        inc prev
+      inc gi
     result.add "type\n"
     result.add "  " & s.model & "* = object\n"
     for c in s.cols:
@@ -518,6 +612,17 @@ macro schemaImpl*(a: untyped; b: untyped): untyped =
         if c.onDelete.len > 0:
           result.add ", \"" & c.onDelete & "\""
         result.add ")\n"
+    for g in s.uniques:
+      var names = ""
+      var ci = 0
+      while ci < g.cols.len:
+        if ci > 0: names.add ", "
+        names.add "\"" & g.cols[ci] & "\""
+        inc ci
+      result.add "discard addUnique(" & s.table & ".meta, @[" & names & "]"
+      if g.name.len > 0:
+        result.add ", \"" & g.name & "\""
+      result.add ")\n"
     result.add "proc meta*(t: " & tableType & "): Table = t.meta\n"
     result.add "proc insertValues*(row: " & newName &
                "): seq[(string, DbValue)] =\n"

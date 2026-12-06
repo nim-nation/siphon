@@ -50,6 +50,20 @@ proc createStatements*(t: Table; d: Dialect = sqliteDialect;
              " ON " & quoteIdent(t.name) & " (" & quoteIdent(c.name) & ")",
         params: @[])
     inc i
+  i = 0
+  while i < t.uniques.len:
+    let g = t.uniques[i]
+    var cols: seq[string] = @[]
+    var k = 0
+    while k < g.cols.len:
+      cols.add quoteIdent(g.cols[k])
+      inc k
+    result.add Statement(
+      sql: "CREATE UNIQUE INDEX IF NOT EXISTS " &
+           quoteIdent(uniqueIndexName(t, g)) &
+           " ON " & quoteIdent(t.name) & " (" & cols.join(", ") & ")",
+      params: @[])
+    inc i
 
 proc dropStatements*(t: Table; d: Dialect = sqliteDialect): seq[Statement] =
   result = @[]

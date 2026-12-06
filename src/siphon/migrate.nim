@@ -264,6 +264,41 @@ proc check*(db: Db; tables: seq[Table]): Result[seq[string], DbError] =
               problems.add "extra column: " & table.name & "." & name
           of Err(_): discard
           inc r
+        # Composite uniques live in separate CREATE UNIQUE INDEX statements.
+        # A table created before the group was declared would otherwise look
+        # in sync while missing the constraint.
+        if table.uniques.len > 0:
+          case db.queryStatement(Statement(
+            sql: "PRAGMA index_list(" & quoteIdent(table.name) & ")",
+            params: @[]))
+          of Err(e):
+            return err[seq[string], DbError](e)
+          of Ok(indexRows):
+            var names: seq[string] = @[]
+            var x = 0
+            while x < indexRows.len:
+              var name = ""
+              var isUnique = 0'i64
+              case asType[string](indexRows[x].values[1], "name")
+              of Ok(v): name = v
+              of Err(_): discard
+              case asType[int64](indexRows[x].values[2], "unique")
+              of Ok(v): isUnique = v
+              of Err(_): discard
+              if isUnique != 0 and name.len > 0:
+                names.add name
+              inc x
+            var gi = 0
+            while gi < table.uniques.len:
+              let want = uniqueIndexName(table, table.uniques[gi])
+              var found = false
+              var ni = 0
+              while ni < names.len:
+                if names[ni] == want: found = true
+                inc ni
+              if not found:
+                problems.add "missing unique index: " & want
+              inc gi
     of Err(e):
       return err[seq[string], DbError](e)
     inc t

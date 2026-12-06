@@ -9,6 +9,13 @@ schema users:
   email text unique
   name text
 
+schema members:
+  model Member
+  id increments
+  user_id bigint
+  role_id bigint
+  unique(user_id, role_id)
+
 var checks = 0
 proc check(cond: bool; what: string) =
   inc checks
@@ -59,6 +66,27 @@ of Ok(db):
   case check(db, @[users.meta])
   of Ok(problems): check(problems.len == 0, "schema in sync")
   of Err(e): raiseAssert("check: " & $e)
+
+  # Composite unique drift is detected by name.
+  case db.execAll(createStatements(members.meta))
+  of Ok(_): discard
+  of Err(e): raiseAssert("members ddl: " & $e)
+  case check(db, @[members.meta])
+  of Ok(problems): check(problems.len == 0, "composite unique in sync")
+  of Err(e): raiseAssert("members check: " & $e)
+  let idxName = uniqueIndexName(members.meta, members.meta.uniques[0])
+  case db.exec("DROP INDEX " & quoteIdent(idxName))
+  of Ok(_): discard
+  of Err(e): raiseAssert("drop index: " & $e)
+  case check(db, @[members.meta])
+  of Ok(problems):
+    check(problems.len == 1, "missing index reported")
+    check(problems[0].contains("missing unique index"), "index problem text")
+  of Err(e): raiseAssert("members check2: " & $e)
+  case db.execAll(createStatements(members.meta, sqliteDialect,
+                                   ifNotExists = true))
+  of Ok(_): discard
+  of Err(e): raiseAssert("members ddl2: " & $e)
 
   case rollback(db, all)
   of Ok(r): check(r.rolledBack == 2, "rolled back batch")

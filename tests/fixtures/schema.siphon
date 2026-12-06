@@ -5,3 +5,4 @@ model Account -> accounts
   name       text
   active     bool default true
   created_at timestamp default now
+  unique(email, name)

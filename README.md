@@ -79,6 +79,38 @@ La ruta del archivo `.siphon` es relativa al directorio desde donde corre `nimon
 Modificadores: `nullable`, `unique`, `index`, `default <valor>`,
 `references tabla.columna`, `ondelete <accion>`.
 
+`unique(...)` es una línea de tabla reservada; no uses `unique` como nombre
+de columna. Un unique compuesto se declara así:
+
+```nim
+schema user_roles:
+  model UserRole
+  id      increments
+  user_id bigint references users.id ondelete cascade
+  role_id bigint references users.id ondelete cascade
+  scope   text default ""
+  unique(user_id, role_id, scope)
+```
+
+Genera un `CREATE UNIQUE INDEX IF NOT EXISTS` separado (nombre
+`uq_<tabla>_<columnas>`), igual en SQLite y PostgreSQL. El macro valida que
+las columnas existan, que no se repitan y que el grupo no esté declarado dos
+veces. En SQLite un `NULL` no colisiona con otro `NULL`: para un scope
+opcional usá `default ""`, no `nullable`.
+
+El nombre se genera de forma determinística. El macro todavía no expone un
+nombre explícito; un schema programático puede pasarlo con
+`addUnique(users.meta, @["a", "b"], name = "uq_x")`, respetando el límite de
+63 bytes de PostgreSQL. Agregar la sintaxis
+`unique(...) as nombre` es aditivo y no cambia el DDL.
+
+`migrate.check` es SQLite-only hoy (usa `PRAGMA`), igual que el resto
+del chequeo de drift. `migrate`/`check` también detecta un índice compuesto
+faltante: si la tabla
+se creó antes de declarar el grupo, `check(db, tables)` reporta
+`missing unique index: ...`. `createStatements(..., ifNotExists = true)`
+recrea solo el índice aunque la tabla ya exista.
+
 Genera, para `model User -> users`:
 
 - `type User`: fila (columnas nullable como `Option[T]`).
