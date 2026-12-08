@@ -24,4 +24,4 @@ if grep -n 'CREATE TABLE' src/siphon/builder.nim src/siphon/schema.nim \
   exit 1
 fi
 
-./run-tests.sh
+# Tests live in run-tests.sh, a separate CI job (test stage).
