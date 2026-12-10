@@ -6,5 +6,9 @@ author        = "nim-nation"
 description   = "Typed schema, query builder, migrations and seeders for Nimony"
 license       = "MIT"
 srcDir        = "src"
+compiler      = "nimony"
 
 requires "nim >= 0.6.5"
+
+task check, "static checks", "sh ci/check.sh"
+task test, "test suite", "sh run-tests.sh"

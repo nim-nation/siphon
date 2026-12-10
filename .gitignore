@@ -3,3 +3,7 @@ nimcache/
 *.db-shm
 *.db-wal
 deps/
+
+# <pkg>.nimble is generated from <pkg>.nimk
+*.nimble
+!nimk.lock.nimble
